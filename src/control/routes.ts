@@ -12,6 +12,7 @@ import { readFileSync, existsSync, statSync, openSync, readSync, closeSync } fro
 import { join } from 'node:path';
 
 import { normalizeSocketHostname } from '../config.js';
+import { isLoopbackHostHeader, isLoopbackOriginHeader } from '../loopback-headers.js';
 import type { RuntimeManager } from './runtime-manager.js';
 import { redactText } from '../redact.js';
 import type { RuntimeConfig } from './types.js';
@@ -40,22 +41,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 function isLoopbackRemote(req: IncomingMessage): boolean {
   const address = req.socket.remoteAddress ?? '';
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
-}
-
-function hostAllowed(host: string | undefined): boolean {
-  if (host === undefined || host === '') return false;
-  const normalized = host.toLowerCase().replace(/\[([^\]]+)\]/g, '$1').replace(/:\d+$/, '');
-  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1';
-}
-
-function originAllowed(origin: string | undefined): boolean {
-  if (origin === undefined || origin === '') return false;
-  try {
-    const host = normalizeSocketHostname(new URL(origin).hostname).toLowerCase();
-    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  } catch {
-    return false;
-  }
 }
 
 function isMutation(method: string): boolean {
@@ -210,11 +195,11 @@ export function createManagementApi(manager: RuntimeManager, options: Management
       sendJson(res, 403, { ok: false, error: 'forbidden' });
       return false;
     }
-    if (!hostAllowed(req.headers.host)) {
+    if (!isLoopbackHostHeader(req.headers.host)) {
       sendJson(res, 403, { ok: false, error: 'bad-host' });
       return false;
     }
-    if (requireOrigin && !originAllowed(req.headers.origin)) {
+    if (requireOrigin && !isLoopbackOriginHeader(req.headers.origin)) {
       sendJson(res, 403, { ok: false, error: 'bad-origin' });
       return false;
     }

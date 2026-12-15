@@ -25,7 +25,7 @@ Verified locally on Windows, Node 24.18.1:
 
 The final local submission review combined these changes with main at
 `e3557f12bad19c7e7ea97dca7a3344f1e19c9534` (merged PR #9). Clean npm
-installation, pnpm frozen-lockfile validation, typecheck/build, the full unit
+installation, typecheck/build, the full unit
 suite and installed-tarball integration passed on that combined source.
 Browser settings interaction was not repeated in this submission review.
 

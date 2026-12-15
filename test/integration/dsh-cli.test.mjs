@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, writeFile, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -61,23 +61,33 @@ test('isolated official Web CLI loads bridge, preserves auth/origin and serves M
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   Object.assign(env, { DSH_HOME: home, USERPROFILE: home, HOME: home, BRIDGE_TEST_TOKEN: token, DSH_TELEMETRY_DISABLED: '1' });
+  const hostLog = join(home, 'host.log');
+  let child;
   let output = '';
+  let hostText = '';
   let exited = false;
-  const child = spawn(process.execPath, [cli, 'web', '--patch', overlay, '--host', '127.0.0.1', '--port', String(webPort), '--no-open'],
-    { cwd: home, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.on('exit', () => { exited = true; });
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
+  let spawnError;
   const client = new Client({ name: 'isolated-bridge-contract', version: '1.0.0' });
   const bridgeUrl = `http://127.0.0.1:${bridgePort}/mcp`;
   let stage = 'bridge readiness';
   try {
+    const hostOutput = await open(hostLog, 'a');
+    try {
+      child = spawn(process.execPath, [cli, 'web', '--patch', overlay, '--host', '127.0.0.1', '--port', String(webPort), '--no-open'],
+        { cwd: home, env, windowsHide: true, stdio: ['ignore', hostOutput.fd, hostOutput.fd] });
+      child.on('error', (error) => { spawnError = error; });
+      child.on('exit', () => { exited = true; });
+    } finally {
+      await hostOutput.close();
+    }
     let ready = false;
     const until = Date.now() + 45000;
     while (Date.now() < until && !exited) {
+      if (spawnError) throw spawnError;
+      hostText = await readFile(hostLog, 'utf8');
       // A listener can appear while the Loader is still settling and remounting
       // services. The official ready announcement waits for that barrier.
-      if (!output.includes('dsh web:')) {
+      if (!hostText.includes('dsh web:')) {
         await new Promise(resolve => setTimeout(resolve, 100));
         continue;
       }
@@ -89,9 +99,8 @@ test('isolated official Web CLI loads bridge, preserves auth/origin and serves M
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     // Diagnostics redact both synthetic auth values and any login URLs.
-    assert.ok(ready, `isolated startup failed: ${output.replaceAll(token, '[REDACTED]').replace(/https?:\/\/[^\s]+/g, '[URL]').slice(-5000)}`);
-    // Origin checks belong to the same-origin Web management plane; MCP uses
-    // its independent bearer-authenticated cross-origin transport.
+    assert.ok(ready, 'isolated startup did not reach readiness');
+    // The management plane enforces its own same-origin boundary.
     stage = 'management Origin fence';
     const badOrigin = await fetch(`http://127.0.0.1:${webPort}/_dsh/chatgpt-bridge/config`, { method: 'PUT', headers: {
       origin: 'https://untrusted.invalid', 'content-type': 'application/json', 'x-dsh-chatgpt-bridge': '1',
@@ -139,7 +148,7 @@ test('isolated official Web CLI loads bridge, preserves auth/origin and serves M
     const unauthenticated = await fetch(`http://127.0.0.1:${webPort}/`, { signal: AbortSignal.timeout(3000) });
     assert.equal(unauthenticated.status, 401);
     await unauthenticated.arrayBuffer();
-    const launchUrl = output.match(/dsh web: (http:\/\/\S+)/)?.[1];
+    const launchUrl = hostText.match(/dsh web: (http:\/\/\S+)/)?.[1];
     assert.ok(launchUrl, 'official ready announcement includes a test login URL');
     const login = await fetch(launchUrl, { redirect: 'manual', signal: AbortSignal.timeout(3000) });
     assert.equal(login.status, 303);
@@ -150,11 +159,12 @@ test('isolated official Web CLI loads bridge, preserves auth/origin and serves M
     assert.equal(page.status, 200);
     assert.match(await page.text(), /<html/i);
   } catch (error) {
+    output = await readFile(hostLog, 'utf8').catch(() => '') + output;
     output += await readFile(join(home, 'chatgpt-bridge.log'), 'utf8').catch(() => '');
     throw new Error(`${stage}: ${error.message}; host exited=${exited}; ${output.replaceAll(token, '[REDACTED]').replace(/https?:\/\/[^\s]+/g, '[URL]').slice(-5000)}`, { cause: error });
   } finally {
     await client.close().catch(() => {});
-    if (!exited) {
+    if (!exited && child?.pid !== undefined) {
       const closed = once(child, 'exit');
       child.kill();
       await closed;

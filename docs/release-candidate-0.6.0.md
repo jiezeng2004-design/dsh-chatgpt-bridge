@@ -38,7 +38,6 @@ lib/version.js
 lib/web-gateway.js
 package-lock.json
 package.json
-pnpm-lock.yaml
 scripts/goal-control-dogfood.mjs
 scripts/release-package-test.mjs
 src/bridge.ts
@@ -72,8 +71,8 @@ test/unit/web-gateway.test.mjs
 
 Local candidate verification: typecheck and server/client build passed;
 399 unit tests (398 passed, 0 failed, 1 Windows platform skip). The installed
-tarball gate passed with both official-host integration tests. pnpm frozen
-lock and npm manifest/lock version checks passed. These are Windows/Node 24
+tarball gate passed with both official-host integration tests. npm manifest
+and lockfile version checks passed. These are Windows/Node 24
 results, not Linux/Node 22 or remote CI evidence.
 
 Commit only the reviewed allowlist, push the exact candidate, and require every

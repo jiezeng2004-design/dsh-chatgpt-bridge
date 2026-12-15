@@ -10,7 +10,7 @@
 
 **The bridge connects the two sides. It does not replace DSH, modify DSH core, or route DSH model traffic through ChatGPT.**
 
-Published **0.6.0** targets DSH **0.1.7-rc.2** exactly. The unpublished working tree now targets **0.2.0-rc.2**, with local tests and packed official CLI/Web/MCP acceptance passing on 2026-10-08. The package version has not been bumped or republished. See the [current compatibility evidence](docs/dsh-compatibility-2026-10-08.md) and [published-release evidence](docs/dsh-compatibility-2026-09-28.md). After a successful connection, ChatGPT should see **tool count = 23**.
+Published **0.6.0** targets DSH **0.1.7-rc.2**. This unpublished source branch declares peers for DSH **0.2.0-rc.2** and **0.2.2-rc.1** and builds against **0.2.2-rc.1**. After a successful connection, ChatGPT should see **tool count = 23**. See the [published-release evidence](docs/dsh-compatibility-2026-09-28.md).
 
 ## Why this exists
 
@@ -87,7 +87,7 @@ npm run typecheck
 npm run build
 npm test
 npm run test:release
-pnpm dlx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add "file:$PWD"
+npm exec --package=@deepseek-ai/dsh@0.2.2-rc.1 -- dsh plugin --profile web add "file:$PWD"
 ```
 
 Source installation into a real profile was not part of release verification. Back up the profile before upgrading DSH: DSH owns V3 session migration. `npm install dsh-chatgpt-bridge` alone is not enough: the plugin must be added to a DSH profile bundle. Published v0.5.1 remains tied to the older DSH 0.1.1-rc.2 host.
@@ -185,35 +185,6 @@ For a safe first run, start with a read-only Goal:
 - 等待目标结束后只汇报结果，不修改任何文件
 ```
 
-## Advisor mode (unreleased)
-
-Advisor mode reverses the roles: **DSH executes, ChatGPT plans and reviews**. ChatGPT gets read-only access to a registered workspace and a small task loop; it cannot create sessions, send messages, approve, edit files, run commands or commit. It is in the working tree only — not in any published release — and has not yet been tested against real ChatGPT or a real tunnel.
-
-Enable it in your profile's `cordis.patch.yml` and restart DSH:
-
-```yaml
-config:
-  mode: advisor            # default: controller (the 23 tools above, unchanged)
-  advisorMaxIterations: 12 # plan/execute rounds per task, 1–50
-```
-
-In advisor mode ChatGPT sees **12 tools** instead of 23:
-
-- `dsh_health`, `dsh_list_workspaces`
-- read-only data plane: `dsh_advisor_workspace_info`, `dsh_advisor_list_dir`, `dsh_advisor_read_file`, `dsh_advisor_search`, `dsh_advisor_git_status`, `dsh_advisor_git_diff`
-- loop: `dsh_advisor_wait_request`, `dsh_advisor_submit_plan`, `dsh_advisor_submit_verdict`, `dsh_advisor_test_status`
-
-The DSH agent gets `advisor_init`, `advisor_get_plan`, `advisor_executed` and `advisor_handoff`, plus a bundled `chatgpt-advisor` skill that describes the loop. Ask the agent to "plan this with ChatGPT", then in ChatGPT ask it to pick up the DSH request.
-
-Boundaries:
-
-- The data plane only opens DSH-registered workspaces, rejects absolute and `..` paths, checks realpath containment against symlink escapes, and refuses sensitive files (`.env*` except `.env.example`, keys, certificates, credentials, `.git` internals, plus your own `.dshadvisorignore`). Reads, listings, searches and diffs are size-bounded and redacted.
-- Control messages carry status only (goal, plan items, test results, changed-file count, short summaries), never file contents, diffs or logs. Every field is at most 2 KB.
-- Each long-poll waits at most 100 s, under the tunnel's 120 s request limit.
-- Custom MCP connections in ChatGPT are documented by OpenAI for **Business** and **Enterprise/Edu** on ChatGPT web (on Business, only admins/owners can create them). Availability on personal plans, and whether ChatGPT asks to confirm `submit_plan`/`submit_verdict`, is not verified. Check [OpenAI's current help article](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt).
-
-Protocol, state machine and limits: [docs/advisor-protocol.md](docs/advisor-protocol.md).
-
 ## Security model
 
 This is a **control bridge**, not a remote shell replacement.
@@ -295,7 +266,7 @@ Current source version:
 dsh-chatgpt-bridge@0.6.0
 ```
 
-Compatibility: **v0.6.0 → DSH 0.1.7-rc.2**. The exact release commit passed Ubuntu and Windows CI on Node 22 and 24, including a packed-package install and model-free official DSH CLI/Web/MCP integration. Browser UI, real-model work, ChatGPT and tunnel end-to-end remain unverified for this version. The older published v0.5.1 package targets DSH 0.1.1-rc.2.
+The unpublished branch targets **DSH 0.2.0-rc.2 and 0.2.2-rc.1**. Its release gate installs the packed package with each exact official CLI and checks the model-free DSH services and local Web/MCP endpoints in disposable profiles. Live desktop DSH, browser UI, real models, ChatGPT and tunnels remain unverified for this branch. See the [optimization verification report](quality/OPTIMIZATION-2026-12-05.md).
 
 Distribution and ecosystem listings:
 

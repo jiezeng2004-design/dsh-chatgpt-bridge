@@ -1,41 +1,24 @@
 # Changelog
 
-## Unreleased — DSH 0.2.0-rc.2
+## Unreleased
 
-### Advisor mode (new, opt-in)
-
-- New `mode` option: `controller` (default, unchanged 23 tools) or `advisor`,
-  where DSH executes and ChatGPT plans and reviews.
-- Advisor MCP surface (12 tools): `dsh_health`, `dsh_list_workspaces`, six
-  read-only `dsh_advisor_*` data-plane tools (workspace info, list, read,
-  search, git status, git diff) and four loop tools (wait request, submit
-  plan, submit verdict, test status). No write, command, approval or session
-  control tools are registered in this mode.
-- DSH agent tools `advisor_init`, `advisor_get_plan`, `advisor_executed`,
-  `advisor_handoff` and a bundled `chatgpt-advisor` skill, registered only in
-  advisor mode through optional `tools`/`skills` injection. New optional peer
-  dependency `@deepseek-ai/dsh-tools` 0.2.0-rc.2.
-- Persistent task state machine under `$DSH_HOME/chatgpt-bridge/advisor/`
-  with restart recovery, a configurable iteration limit
-  (`advisorMaxIterations`, default 12) and long-polls capped at 100 s.
-- Data plane: registered workspaces only, path and realpath containment,
-  a shared sensitive-file gate with `.dshadvisorignore`, size limits,
-  binary refusal, redaction; regex search runs on ripgrep only.
-- See `docs/advisor-protocol.md`. Not yet verified against real ChatGPT or a
-  real tunnel.
-
-### Host compatibility
-
-- Pin DSH peer and development dependencies to the exact 0.2.0-rc.2 host.
-- Update lifecycle assertions and both lockfiles for that host graph.
+- Support the exact DSH 0.2.0-rc.2 and 0.2.2-rc.1 peer versions and develop
+  against 0.2.2-rc.1 with its Cordis and Schemastery versions. Run isolated
+  package contracts with both hosts.
+- Restrict unauthenticated MCP requests to loopback Host and Origin headers,
+  remove browser CORS headers, and return JSON-RPC parse errors for malformed
+  JSON. Sweep idle MCP sessions and evict by last activity at capacity.
+- Use npm as the only lockfile workflow and check generated `lib` output
+  immediately after building in CI.
+- Split the Bridge implementation into session, goal, interaction, execution
+  and diagnostics modules behind the existing API.
 - Allow the settings form to save or clear an empty Tunnel ID while retaining
   validation of every nonempty ID; unconfigured proxy settings can be saved.
-- Verify typecheck/build, 400 passing tests (one Windows-only POSIX skip),
-  and real installed-tarball CLI/Web/MCP plus session lifecycle integration.
-- Verify the actual browser settings page, dirty-edit polling, local save,
-  reload persistence and restoration of the original proxy value.
-- Package version remains 0.6.0; these changes are not a published release.
-  Real models, public tunnels and ChatGPT remain separate acceptance gates.
+- Earlier DSH 0.2.0-rc.2 source verification covered the browser settings
+  page, dirty-edit polling, local save, reload persistence and restoration
+  of the original proxy value. See the [October compatibility report](docs/dsh-compatibility-2026-10-08.md).
+- The package version remains 0.6.0. See the [optimization report](quality/OPTIMIZATION-2026-12-05.md)
+  for this branch's validation results.
 
 ## 0.6.0 — 2026-09-29
 
@@ -162,7 +145,7 @@ and the 15 MCP public tools.
   `@deepseek-ai/dsh-session-persistence`, `@deepseek-ai/dsh-session-projection`,
   `@deepseek-ai/dsh-session-projection-cache`, `@deepseek-ai/dsh-user-approval`,
   `@deepseek-ai/dsh-user-questions`, `@deepseek-ai/dsh-workspace`).
-- **Synchronized Lockfiles**: Regenerated and aligned both `package-lock.json` and `pnpm-lock.yaml`.
+- **Lockfile**: Regenerated `package-lock.json` for the updated dependency graph.
 
 ### Added
 

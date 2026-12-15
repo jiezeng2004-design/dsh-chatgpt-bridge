@@ -141,7 +141,7 @@ test('package clean script is ESM-safe under type:module', () => {
 
 test('shared DSH host contracts are peers instead of ordinary dependencies', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const sharedHostPackages = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-llm'];
+  const sharedHostPackages = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-llm', '@deepseek-ai/schemastery'];
 
   for (const packageName of sharedHostPackages) {
     assert.equal(manifest.dependencies?.[packageName], undefined);
@@ -150,18 +150,21 @@ test('shared DSH host contracts are peers instead of ordinary dependencies', () 
   }
 });
 
-test('package manifest pins the verified npm latest baseline without claiming other prereleases', () => {
+test('package manifest pins the development host and declares both supported prereleases explicitly', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const section of ['dependencies', 'devDependencies']) {
     for (const [packageName, version] of Object.entries(manifest[section] ?? {})) {
-      if (packageName.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.2.0-rc.2', `${section}.${packageName}`);
+      if (packageName.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.2.2-rc.1', `${section}.${packageName}`);
     }
   }
   for (const name of ['agent', 'agent-preset-registry', 'session', 'session-title', 'llm']) {
-    assert.equal(manifest.peerDependencies[`@deepseek-ai/dsh-${name}`], '0.2.0-rc.2');
+    assert.equal(manifest.peerDependencies[`@deepseek-ai/dsh-${name}`], '0.2.0-rc.2 || 0.2.2-rc.1');
     assert.equal(manifest.dependencies[`@deepseek-ai/dsh-${name}`], undefined);
   }
-  assert.equal(manifest.devDependencies['@deepseek-ai/cordis'], '4.0.4');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/cordis'], '~4.0.4 || ~4.1.0');
+  assert.equal(manifest.devDependencies['@deepseek-ai/cordis'], '4.1.0');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/schemastery'], '~3.18.4 || ~3.19.0');
+  assert.equal(manifest.devDependencies['@deepseek-ai/schemastery'], '3.19.0');
 });
 
 test('package.json and package-lock.json carry the same release version', () => {
@@ -186,6 +189,7 @@ test('release gate covers installed tarball and all CI matrix entries', () => {
   assert.match(workflow, /run: npm run test:release/);
   assert.match(workflow, /os: \[ubuntu-latest, windows-latest\]/);
   assert.match(workflow, /node: \[22, 24\]/);
+  assert.match(workflow, /run: npm run build\s+- name: Check committed build output\s+run: git diff --exit-code -- lib\s+- name: Test/);
   assert.match(gate, /pack\.filename/);
   assert.match(gate, /dsh-host\.test\.mjs/);
   assert.match(gate, /dsh-cli\.test\.mjs/);

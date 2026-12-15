@@ -102,8 +102,7 @@ homes and synthetic sessions they create, and never reuse existing browser data.
 ## v0.6.0 release preparation
 
 - Version is synchronized across the manifest, npm lock root, runtime health
-  constant, generated declarations and Goal dogfood expectations. The pnpm
-  lock has no root package version field; frozen-lock verification passed.
+  constant, generated declarations and Goal dogfood expectations.
 - README duplicate maintenance sections were removed. Published v0.5.1
   installation remains explicitly historical; candidate source instructions
   do not claim that this version is available from npm or a release tag.

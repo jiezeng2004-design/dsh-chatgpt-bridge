@@ -18,6 +18,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { BridgeLogger } from './log.js';
 import { bridgeHttpUrl, isLoopbackHost } from './config.js';
+import { isLoopbackHostHeader, isLoopbackOriginHeader } from './loopback-headers.js';
 
 export interface HttpServerHandle {
   port: number;
@@ -33,8 +34,13 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 export const MAX_MCP_BODY_BYTES = 4 * 1024 * 1024; // 4MB
+const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
+const MAX_SESSIONS = 128;
 
-/** Read and parse a JSON request body (empty bodies yield undefined). */
+class JsonParseError extends Error {}
+
+/** Read a JSON request body once so malformed input never reaches the transport. */
 function readJsonBody(req: IncomingMessage, maxBytes = MAX_MCP_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -50,22 +56,14 @@ function readJsonBody(req: IncomingMessage, maxBytes = MAX_MCP_BODY_BYTES): Prom
     });
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
-      if (raw.trim() === '') return resolve(undefined);
       try {
         resolve(JSON.parse(raw));
       } catch {
-        resolve(undefined);
+        reject(new JsonParseError());
       }
     });
     req.on('error', reject);
   });
-}
-
-function setCors(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, Last-Event-ID');
-  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, Last-Event-ID');
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -98,21 +96,41 @@ export function startHttpServer(
       server: McpServer;
       lastActiveAt: number;
     }
-    /** One MCP session: its transport plus the per-session server instance. */
+    // Iteration order is least to most recently active, including timestamp ties.
     const sessions = new Map<string, SessionEntry>();
-    const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-    const MAX_SESSIONS = 128;
+
+    const closeSession = (entry: SessionEntry): Promise<void> => entry.server.close().catch(() => {});
+
+    const evictSession = (id: string, entry: SessionEntry): void => {
+      sessions.delete(id);
+      void closeSession(entry);
+    };
+
+    const sweepIdle = (): void => {
+      const now = Date.now();
+      for (const [id, entry] of sessions) {
+        if (now - entry.lastActiveAt >= SESSION_IDLE_TIMEOUT_MS) evictSession(id, entry);
+      }
+    };
 
     const httpServer = createServer(async (req, res) => {
       try {
-        setCors(res);
+        const url = req.url ?? '/';
+        const path = url.split('?')[0];
+        // Token mode relies on the bearer token because the tunnel may forward its own Host.
+        const origin = req.headers.origin;
+        if (path === '/mcp' && options.authMode === 'none' && (
+          !isLoopbackHostHeader(req.headers.host) ||
+          (origin !== undefined && !isLoopbackOriginHeader(origin))
+        )) {
+          sendJson(res, 403, { error: 'forbidden' });
+          return;
+        }
         if (req.method === 'OPTIONS') {
           res.statusCode = 204;
           res.end();
           return;
         }
-        const url = req.url ?? '/';
-        const path = url.split('?')[0];
         if (path !== '/mcp') {
           sendJson(res, 404, { error: 'not-found' });
           return;
@@ -127,48 +145,46 @@ export function startHttpServer(
           return;
         }
         const sessionId = req.headers['mcp-session-id'];
-        const existing = typeof sessionId === 'string' && sessionId !== '' ? sessions.get(sessionId) : undefined;
-        if (existing !== undefined) {
-          existing.lastActiveAt = Date.now();
-          const parsedBody = req.method === 'POST' ? await readJsonBody(req) : undefined;
-          await existing.transport.handleRequest(req, res, parsedBody);
-          return;
+        if (typeof sessionId === 'string') {
+          const existing = sessions.get(sessionId);
+          if (existing !== undefined) {
+            existing.lastActiveAt = Date.now();
+            sessions.delete(sessionId);
+            sessions.set(sessionId, existing);
+            const parsedBody = req.method === 'POST' ? await readJsonBody(req) : undefined;
+            await existing.transport.handleRequest(req, res, parsedBody);
+            return;
+          }
         }
         if (sessionId !== undefined || req.method !== 'POST') {
-          // Unknown session id, or GET/DELETE without a session: per spec the
-          // session must exist before streaming or closing.
           sendJson(res, sessionId !== undefined ? 404 : 400, { error: 'session-not-found' });
           return;
         }
-        // Sweep idle or overflow sessions before creating a new one
-        if (sessions.size >= MAX_SESSIONS) {
-          const now = Date.now();
-          for (const [id, s] of [...sessions.entries()]) {
-            if (now - s.lastActiveAt > SESSION_IDLE_TIMEOUT_MS || sessions.size >= MAX_SESSIONS) {
-              sessions.delete(id);
-              void s.transport.close().catch(() => {});
-              void s.server.close().catch(() => {});
-            }
-          }
-        }
+        const parsedBody = await readJsonBody(req);
         // Fresh MCP session: one transport + one server instance.
-        let entry: SessionEntry | undefined;
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (id: string) => {
-            if (entry !== undefined) sessions.set(id, entry);
+            if (sessions.size >= MAX_SESSIONS) sweepIdle();
+            const oldest = sessions.entries().next().value;
+            if (sessions.size >= MAX_SESSIONS && oldest !== undefined) evictSession(...oldest);
+            entry.lastActiveAt = Date.now();
+            sessions.set(id, entry);
           },
         });
-        entry = { transport, server: createSessionServer(), lastActiveAt: Date.now() };
-        await entry.server.connect(transport);
+        const entry: SessionEntry = { transport, server: createSessionServer(), lastActiveAt: Date.now() };
+        // The SDK wraps this callback during connect and also runs its protocol cleanup.
         transport.onclose = () => {
           const id = transport.sessionId;
           if (id !== undefined) sessions.delete(id);
-          void entry?.server.close().catch(() => {});
         };
-        const parsedBody = req.method === 'POST' ? await readJsonBody(req) : undefined;
+        await entry.server.connect(transport);
         await transport.handleRequest(req, res, parsedBody);
       } catch (error) {
+        if (error instanceof JsonParseError) {
+          sendJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
+          return;
+        }
         log.error(`MCP HTTP request failed: ${error instanceof Error ? error.message : String(error)}`);
         if (!res.headersSent) {
           const isLarge = error instanceof Error && error.message === 'payload-too-large';
@@ -184,22 +200,15 @@ export function startHttpServer(
       const address = httpServer.address() as AddressInfo;
       const port = address.port;
       const url = bridgeHttpUrl(options.host, port);
+      const sweepTimer = setInterval(sweepIdle, SESSION_SWEEP_INTERVAL_MS).unref();
       log.info(`MCP Streamable HTTP server listening on ${url} (auth: ${options.authMode})`);
       resolve({
         port,
         url,
         close: async () => {
+          clearInterval(sweepTimer);
           for (const entry of [...sessions.values()]) {
-            try {
-              await entry.transport.close();
-            } catch {
-              // best-effort
-            }
-            try {
-              await entry.server.close();
-            } catch {
-              // best-effort
-            }
+            await closeSession(entry);
           }
           sessions.clear();
           await new Promise<void>((done, fail) => {

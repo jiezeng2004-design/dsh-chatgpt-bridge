@@ -25,16 +25,20 @@ for (const withPreset of [false, true]) {
       mount: async (scope, id) => { mounted.push(id); assert.equal(scope, ctx); },
     });
     const bridge = new Bridge(ctx, {}, log);
-    const logged = { provider: 'test-provider', model: 'test-model', reasoningEffort: 'high' };
+    const logged = { provider: 'test-provider', model: 'previous-model', reasoningEffort: 'high' };
     const agent = { session: { requestHeader: () => ({ config: logged }) } };
     try {
       const composition = await bridge.composeSetupFor(undefined);
       assert.equal(ctx.agent, undefined);
       await composition.setup(ctx, agent);
-      const assembly = await ctx.waterfall('system-prompt/assemble', {}, {}, async () => ({ variables: {} }));
-      assert.equal(assembly.variables.model, logged.model);
-      const request = await ctx.waterfall('agent/request', {}, async () => ({ provider: 'wrong', model: 'wrong' }));
-      assert.deepEqual(request, logged);
+      const modelSelection = { provider: logged.provider, model: 'next-model' };
+      const decision = await ctx.waterfall('agent/pre-step', {
+        agent, messages: [], signal: new AbortController().signal, step: 2, modelSelection,
+      }, async () => ({ kind: 'enter', messages: [] }));
+      assert.equal(decision.messages.length, 1);
+      assert.match(decision.messages[0].content[0].text, /previous-model.*next-model/);
+      const request = await ctx.waterfall('agent/request', {}, async () => modelSelection);
+      assert.equal(request, modelSelection);
       assert.deepEqual(mounted, withPreset ? ['test-preset'] : []);
     } finally { await ctx.fiber.dispose(); }
   });
