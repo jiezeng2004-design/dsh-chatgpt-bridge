@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — unreleased (DSH 0.2.2-rc.1)
+## 0.7.0 — 2026-12-15 (DSH 0.2.2-rc.1)
 
 ### Compatibility boundary
 
@@ -38,6 +38,9 @@
 
 ### Security
 
+- Upgraded `@modelcontextprotocol/sdk` from `1.30.0` to `1.32.2`
+  (GHSA-f897-62hf-6gxq and GHSA-46jr-4wx8-v453 / CVE-2026-111768) and set
+  `maxToolInputElements: 10_000` on `McpServer` (#17).
 - The MCP endpoint rejects browser requests whose `Origin` is not a loopback
   page (HTTP 403 `forbidden-origin`, including preflight) and no longer sends
   `Access-Control-Allow-Origin: *`. Requests without `Origin` (tunnel, CLI)
